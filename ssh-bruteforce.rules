@@ -16,7 +16,7 @@
 #   * app-layer.protocols.ssh.hassh: yes  (necessario p/ 1000004/1000005)
 #   * $HOME_NET incluindo a sub-rede dos servidores SSH
 #   * sensor vendo o TCP em claro (SPAN/TAP/host), nao o tunel (WireGuard)
-#   * Suricata 7.x validado (imagem jasonish/suricata:7.0.11, ver tests/)
+#   * Suricata 6.0/7.0/8.0 validado (matriz no CI, ver tests/)
 # Cada regra ocupa UMA linha: o parser do Suricata nao aceita regra
 # multilinha neste formato.
 # ---------------------------------------------------------------------------
@@ -27,9 +27,9 @@ alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent new SSH session
 alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions from libssh client"; flow:established,to_server; ssh.software; content:"libssh"; nocase; detection_filter:track by_src, count 5, seconds 60; classtype:attempted-admin; priority:2; sid:1000002; rev:2; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
 # 1000003 - cliente Medusa (software_version "MEDUSA_1.0" observado em lab)
 alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions from MEDUSA client"; flow:established,to_server; ssh.software; content:"MEDUSA"; nocase; detection_filter:track by_src, count 5, seconds 60; classtype:attempted-admin; priority:1; sid:1000003; rev:2; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
-# 1000004 - HASSH do Hydra/libssh 0.12.2 observado em lab (build-especifico;
-#           se o seu Hydra usa outra libssh, capture o hash do eve.json
-#           (ssh.client.hassh.hash) e atualize o valor abaixo)
-alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions with Hydra/libssh HASSH"; flow:established,to_server; ssh.hassh; content:"015322ee8471fa8338c558a918183b11"; detection_filter:track by_src, count 5, seconds 60; classtype:attempted-admin; priority:1; sid:1000004; rev:2; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
-# 1000005 - HASSH do Medusa observado em lab (build-especifico, idem acima)
-alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions with MEDUSA HASSH"; flow:established,to_server; ssh.hassh; content:"57e4cc8ee36c3d78f75c6a05acd55963"; detection_filter:track by_src, count 5, seconds 60; classtype:attempted-admin; priority:1; sid:1000005; rev:2; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
+# 1000004 - HASSH do Hydra/libssh em dataset (ssh-hassh-hydra.dat, base64).
+#           Para cobrir outro build, acrescente o hash (base64) no .dat --
+#           sem editar esta regra. O arquivo e' lido relativo a este .rules.
+alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions with Hydra/libssh HASSH"; flow:established,to_server; ssh.hassh; dataset:isset,ssh-hassh-hydra,type string,load ssh-hassh-hydra.dat; detection_filter:track by_src, count 5, seconds 60; classtype:attempted-admin; priority:1; sid:1000004; rev:3; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
+# 1000005 - HASSH do Medusa em dataset (ssh-hassh-medusa.dat, base64)
+alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions with MEDUSA HASSH"; flow:established,to_server; ssh.hassh; dataset:isset,ssh-hassh-medusa,type string,load ssh-hassh-medusa.dat; detection_filter:track by_src, count 5, seconds 60; classtype:attempted-admin; priority:1; sid:1000005; rev:3; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)

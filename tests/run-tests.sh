@@ -14,12 +14,13 @@ trap 'rm -rf "$OUT"' EXIT
 COMMON=(--set vars.address-groups.HOME_NET=[127.0.0.0/8]
         --set app-layer.protocols.ssh.hassh=yes)
 
-run_suricata() { # $1=pcap $2=outdir
+run_suricata() { # $1=pcap $2=outdir [--set extras...]
+  local pcap="$1" outdir="$2"; shift 2
   docker run --rm \
-    -v "$REPO_ROOT:/repo:ro" -v "$2:/out" \
-    "$IMAGE" suricata -k none -r "/repo/tests/fixtures/$1" \
+    -v "$REPO_ROOT:/repo:ro" -v "$outdir:/out" \
+    "$IMAGE" suricata -k none -r "/repo/tests/fixtures/$pcap" \
     -S /repo/ssh-bruteforce.rules -l /out \
-    -c /etc/suricata/suricata.yaml "${COMMON[@]}" >/dev/null 2>&1
+    -c /etc/suricata/suricata.yaml "${COMMON[@]}" "$@" >/dev/null 2>&1
 }
 
 count_sid() { # $1=eve.json $2=sid
@@ -36,6 +37,11 @@ assert_absent() { # $1=eve.json $2=sid $3=rotulo
   local n; n="$(count_sid "$1" "$2")"
   echo "  SID $2: $n alerta(s) ($3)"
   [ "$n" -eq 0 ] || { echo "FALHOU: esperado 0 alertas para SID $2 ($3)"; return 1; }
+}
+assert_count() { # $1=eve.json $2=sid $3=esperado $4=rotulo
+  local n; n="$(count_sid "$1" "$2")"
+  echo "  SID $2: $n alerta(s) ($4, esperado $3)"
+  [ "$n" -eq "$3" ] || { echo "FALHOU: esperado $3 alerta(s) para SID $2 ($4)"; return 1; }
 }
 
 echo "== suricata -T (sintaxe/carregamento) =="
@@ -68,5 +74,14 @@ assert_present "$OUT/medusa/eve.json" 1000003 'fingerprint MEDUSA'
 assert_present "$OUT/medusa/eve.json" 1000005 'HASSH Medusa'
 assert_absent  "$OUT/medusa/eve.json" 1000002 'sem fingerprint libssh'
 assert_absent  "$OUT/medusa/eve.json" 1000004 'sem HASSH Hydra'
+
+echo '== threshold.config (1 alerta por origem/minuto/SID no Hydra) =='
+mkdir -p "$OUT/threshold"
+run_suricata ssh-hydra.pcap "$OUT/threshold" --set threshold-file=/repo/threshold.config
+for sid in 1000001 1000002 1000004; do
+  assert_count "$OUT/threshold/eve.json" "$sid" 1 'threshold limit'
+done
+assert_absent "$OUT/threshold/eve.json" 1000003 'sem fingerprint Medusa'
+assert_absent "$OUT/threshold/eve.json" 1000005 'sem HASSH Medusa'
 
 echo 'TODOS OS TESTES PASSARAM'
