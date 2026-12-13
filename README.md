@@ -40,8 +40,9 @@ ruído cifrado. Portanto:
 ## Regras incluídas (v2)
 
 Todas usam o protocolo de aplicação `ssh` (não `tcp`/porta 22), com
-`detection_filter: track by_src`, `rev:2`, prioridade explícita e metadata
-MITRE (`mitre_technique_id T1110`, `mitre_tactic_id TA0006`).
+`threshold: type both, track by_src` (1 alerta por origem por minuto depois
+do limiar), `rev:4`, prioridade explícita e metadata MITRE
+(`mitre_technique_id T1110`, `mitre_tactic_id TA0006`).
 
 | SID | Descrição | Trigger | Prio |
 |-----|-----------|---------|------|
@@ -63,7 +64,6 @@ para cobrir outro build, capture o hash real do `eve.json`
 ```bash
 # Regras + datasets de HASSH JUNTOS: a regra carrega o .dat relativo ao .rules
 sudo cp ssh-bruteforce.rules ssh-hassh-hydra.dat ssh-hassh-medusa.dat /etc/suricata/rules/
-sudo cp threshold.config /etc/suricata/
 ```
 
 Em `/etc/suricata/suricata.yaml`:
@@ -79,7 +79,6 @@ vars:
   address-groups:
     HOME_NET: "[192.168.56.0/24]"   # inclua a sub-rede dos servidores SSH
 
-threshold-file: /etc/suricata/threshold.config
 ```
 
 > **Atenção:** o `suricata.yaml` padrão só carrega `suricata.rules` em
@@ -110,13 +109,14 @@ sudo systemctl restart suricata
 `suricata -T -S arquivo` valida só o arquivo isolado, não a configuração que o
 sensor realmente usa.
 
-## Reduzindo o volume de alertas (threshold.config)
+## Volume de alertas (`threshold: type both`)
 
-Sem limite, o `detection_filter` alerta a cada sessão acima do limiar: um único
-ataque do Hydra gerou **135 alertas** (42 + 47 + 46). O `threshold.config`
-incluso aplica `type limit, track by_src, count 1, seconds 60` por SID: um
-alerta por origem por minuto, o ataque continua visível e o SIEM não é
-inundado. Ajuste `seconds`/`count` conforme o seu ambiente.
+Cada regra já traz `threshold: type both, track by_src, count N, seconds 60`:
+depois de N sessões em 60s (o mesmo N do antigo `detection_filter`), dispara
+no máximo 1 alerta por origem por minuto. Um único ataque do Hydra, que antes
+gerava **135 alertas** (42 + 47 + 46, um por sessão acima do limiar), agora
+gera **3** (um por SID). O ataque continua detectado e o SIEM não é inundado.
+Ajuste `count`/`seconds` na regra conforme o seu ambiente.
 
 ## Datasets de HASSH
 
@@ -243,7 +243,6 @@ automação legítima.
 ssh-bruteforce.rules          # regras v2 (uma por linha, MITRE T1110)
 ssh-hassh-hydra.dat           # dataset de HASSH (base64) do Hydra/libssh
 ssh-hassh-medusa.dat          # dataset de HASSH (base64) do Medusa
-threshold.config              # 1 alerta por origem/minuto/SID
 tests/run-tests.sh            # suricata -T + asserções sobre os pcaps
 tests/generate-pcaps.sh       # regenera os fixtures (loopback, local)
 tests/fixtures/*.pcap         # OpenSSH legítimo, Hydra, Medusa

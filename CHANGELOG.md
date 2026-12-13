@@ -2,6 +2,19 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2.0.1] - 2026-12-13
+
+### Alterado
+- `threshold: type both` embutido nas 5 regras (rev 4): `1 alerta por origem
+  por minuto` depois do limiar, sem depender de configuração externa.
+- `tests/run-tests.sh`: asserções passam a exigir **exatamente 1** alerta por
+  SID no Hydra e no Medusa (e 0 no pcap legítimo), rodando com a configuração
+  final das regras.
+
+### Removido
+- `threshold.config` e a seção correspondente no README (substituída pela
+  explicação do `type both`).
+
 ## [2.0.0] - 2026-12-13
 
 ### Adicionado

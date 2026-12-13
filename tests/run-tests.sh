@@ -59,29 +59,20 @@ for sid in 1000001 1000002 1000003 1000004 1000005; do
   assert_absent "$OUT/legit/eve.json" "$sid" legit
 done
 
-echo '== ssh-hydra.pcap (Hydra/libssh_0.12.2: 1000001+1000002+1000004) =='
+echo '== ssh-hydra.pcap (Hydra/libssh_0.12.2: 1000001+1000002+1000004, 1 alerta/SID) =='
 mkdir -p "$OUT/hydra"; run_suricata ssh-hydra.pcap "$OUT/hydra"
-assert_present "$OUT/hydra/eve.json" 1000001 'volume de sessões'
-assert_present "$OUT/hydra/eve.json" 1000002 'fingerprint libssh'
-assert_present "$OUT/hydra/eve.json" 1000004 'HASSH Hydra'
-assert_absent  "$OUT/hydra/eve.json" 1000003 'sem fingerprint Medusa'
-assert_absent  "$OUT/hydra/eve.json" 1000005 'sem HASSH Medusa'
+assert_count "$OUT/hydra/eve.json" 1000001 1 'volume de sessões'
+assert_count "$OUT/hydra/eve.json" 1000002 1 'fingerprint libssh'
+assert_count "$OUT/hydra/eve.json" 1000004 1 'HASSH Hydra'
+assert_absent "$OUT/hydra/eve.json" 1000003 'sem fingerprint Medusa'
+assert_absent "$OUT/hydra/eve.json" 1000005 'sem HASSH Medusa'
 
-echo '== ssh-medusa.pcap (Medusa: 1000001+1000003+1000005) =='
+echo '== ssh-medusa.pcap (Medusa: 1000001+1000003+1000005, 1 alerta/SID) =='
 mkdir -p "$OUT/medusa"; run_suricata ssh-medusa.pcap "$OUT/medusa"
-assert_present "$OUT/medusa/eve.json" 1000001 'volume de sessões'
-assert_present "$OUT/medusa/eve.json" 1000003 'fingerprint MEDUSA'
-assert_present "$OUT/medusa/eve.json" 1000005 'HASSH Medusa'
-assert_absent  "$OUT/medusa/eve.json" 1000002 'sem fingerprint libssh'
-assert_absent  "$OUT/medusa/eve.json" 1000004 'sem HASSH Hydra'
-
-echo '== threshold.config (1 alerta por origem/minuto/SID no Hydra) =='
-mkdir -p "$OUT/threshold"
-run_suricata ssh-hydra.pcap "$OUT/threshold" --set threshold-file=/repo/threshold.config
-for sid in 1000001 1000002 1000004; do
-  assert_count "$OUT/threshold/eve.json" "$sid" 1 'threshold limit'
-done
-assert_absent "$OUT/threshold/eve.json" 1000003 'sem fingerprint Medusa'
-assert_absent "$OUT/threshold/eve.json" 1000005 'sem HASSH Medusa'
+assert_count "$OUT/medusa/eve.json" 1000001 1 'volume de sessões'
+assert_count "$OUT/medusa/eve.json" 1000003 1 'fingerprint MEDUSA'
+assert_count "$OUT/medusa/eve.json" 1000005 1 'HASSH Medusa'
+assert_absent "$OUT/medusa/eve.json" 1000002 'sem fingerprint libssh'
+assert_absent "$OUT/medusa/eve.json" 1000004 'sem HASSH Hydra'
 
 echo 'TODOS OS TESTES PASSARAM'
