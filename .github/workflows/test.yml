@@ -11,7 +11,14 @@ jobs:
   suricata-rules:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Matriz de versoes: ssh.hassh e o parser SSH variam entre majors.
+        suricata: ["6.0", "7.0", "8.0"]
     steps:
       - uses: actions/checkout@v4
-      - name: Validar sintaxe e pcaps (Suricata em Docker)
+      - name: Validar sintaxe e pcaps (Suricata ${{ matrix.suricata }} em Docker)
+        env:
+          SURICATA_IMAGE: jasonish/suricata:${{ matrix.suricata }}
         run: bash tests/run-tests.sh
