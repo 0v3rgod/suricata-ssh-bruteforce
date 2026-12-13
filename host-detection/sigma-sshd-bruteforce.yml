@@ -1,0 +1,30 @@
+title: SSH Brute Force - many failed authentications from one source
+id: 6f1b7a4e-2c3d-4e5f-9a8b-1d2e3f4a5b6c
+status: experimental
+description: |
+  Muitas falhas de autenticacao SSH ("Failed password" / "Invalid user") da
+  mesma origem em curto periodo. Complementa a deteccao de rede (Suricata):
+  aqui o texto em claro existe, no log do sshd.
+references:
+  - https://attack.mitre.org/techniques/T1110/003/
+author: 0v3rgod
+date: 2026-12-13
+tags:
+  - attack.credential_access
+  - attack.t1110
+  - attack.t1110.003
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    - message|contains: 'Failed password'
+    - message|contains: 'Invalid user'
+  timeframe: 5m
+  condition: selection | count() by src_ip > 10
+fields:
+  - src_ip
+falsepositives:
+  - Usuario legitimo esquecendo a senha em repeticao
+  - Automacao com credencial errada (config management, backup)
+level: high

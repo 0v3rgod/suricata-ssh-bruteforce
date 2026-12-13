@@ -6,6 +6,12 @@ Regras custom do Suricata para detectar **volume de sessões SSH** e
 **fingerprint do cliente** (Hydra/libssh, Medusa) associados a ataques de
 força bruta SSH — mapeadas para MITRE ATT&CK **T1110** (Brute Force).
 
+> **English summary:** Custom Suricata rules to detect SSH brute-force at the
+> application layer — client banner/software (`ssh.software`) and HASSH
+> fingerprints (`ssh.hassh`) plus session volume — mapped to MITRE ATT&CK
+> T1110. Ships real pcaps, a Docker-based test suite (Suricata 6.0/7.0/8.0),
+> per-rule throttling and HASSH datasets. See `tests/` for reproducible tests.
+
 > **Validação:** sintaxe e comportamento conferidos em 2026-12-13 com
 > Suricata 6.0, 7.0 e 8.0 (Docker) contra pcaps reais versionados em
 > `tests/fixtures/` — ver [Testes](#testes-reproduzíveis). O CI roda esses
@@ -27,27 +33,29 @@ ruído cifrado. Portanto:
   oferta de algoritmos do cliente (`ssh.hassh`, da mensagem `KEXINIT`) e a
   **frequência de sessões** por origem. É nisso que estas regras se baseiam.
 
-### O que estava errado na v1 (auditoria de 2026-12-13)
 
-| Problema da v1 | Evidência |
-|---|---|
-| Regras em múltiplas linhas não carregaram no Suricata 7.0.11 (`error parsing signature ... no rule options`) | `suricata -T` com a imagem `jasonish/suricata:7.0.11` |
-| SIDs 1000002/1000003 casavam com `Failed password`/`Invalid user` no tráfego — conteúdo cifrado, impossível | Mesmas regras (1 linha/porta `any`) sobre pcap com >1.100 sessões do Hydra: **0 alertas**, apesar de >1.100 linhas `Failed password` no log do sshd |
-| SID 1000004 ("conexão sem auth") casava com qualquer banner `SSH-`: disparava até em conexão legítima | Alertas também no pcap de cliente OpenSSH legítimo |
-| README (v1) dizia "nenhuma regra usa `threshold`", mas a 1000004 usava | Contradição removida na v2 |
-| Porta 22 fixa e lab inconsistente (alvo "só no tailnet", ataque para `192.168.56.101`, rede NAT) | Corrigido abaixo; v2 usa `alert ssh ... any` (camada de aplicação, qualquer porta — validado com pcap na porta 2222) |
+## Demo (alerta real)
+
+Saída real do `eve.json` (pcap do Medusa, Suricata 7.0.11):
+
+```json
+{"timestamp":"2026-12-13T05:53:40.793184+0000","event_type":"alert","src_ip":"127.0.0.1","src_port":56124,"dest_ip":"127.0.0.1","dest_port":2222,
+ "alert":{"signature_id":1000003,"rev":4,"signature":"SSH_BRUTEFORCE Frequent SSH sessions from MEDUSA client","category":"Attempted Administrator Privilege Gain","severity":1,"metadata":{"mitre_tactic_id":["TA0006"],"mitre_technique_id":["T1110"]}},
+ "ssh":{"client":{"proto_version":"2.0","software_version":"MEDUSA_1.0"}}}
+```
 
 ## Regras incluídas (v2)
 
 Todas usam o protocolo de aplicação `ssh` (não `tcp`/porta 22), com
 `threshold: type both, track by_src` (1 alerta por origem por minuto depois
-do limiar), `rev:4`, prioridade explícita e metadata MITRE
+do limiar), `rev` incremental (muda só quando a regra muda), prioridade
+explícita e metadata MITRE
 (`mitre_technique_id T1110`, `mitre_tactic_id TA0006`).
 
 | SID | Descrição | Trigger | Prio |
 |-----|-----------|---------|------|
 | 1000001 | Volume de sessões SSHv2 novas da mesma origem | ≥10 sessões/60s (`ssh.proto` = 2.0) | 2 |
-| 1000002 | Cliente libssh (biblioteca do Hydra e de bots/scanners) | ≥5 sessões/60s com `ssh.software` contendo `libssh` | 2 |
+| 1000002 | Cliente libssh (biblioteca do Hydra e de bots/scanners) | ≥5 sessões/60s com `ssh.software` contendo `libssh_` (não casa `libssh2_`) | 2 |
 | 1000003 | Cliente Medusa | ≥5 sessões/60s com `ssh.software` contendo `MEDUSA` | 1 |
 | 1000004 | HASSH do Hydra/libssh no dataset `ssh-hassh-hydra.dat`* | ≥5 sessões/60s com HASSH na lista | 1 |
 | 1000005 | HASSH do Medusa no dataset `ssh-hassh-medusa.dat`* | ≥5 sessões/60s com HASSH na lista | 1 |
@@ -122,7 +130,13 @@ Ajuste `count`/`seconds` na regra conforme o seu ambiente.
 
 Os SIDs 1000004/1000005 casam contra `ssh-hassh-hydra.dat` e
 `ssh-hassh-medusa.dat` via `dataset:isset,...,type string`. O formato é
-base64, uma entrada por linha. Para adicionar um build novo:
+base64, uma entrada por linha.
+
+> **Nota (1000005):** o hash do Medusa é o fingerprint padrão do **libssh2**,
+> compartilhado por curl/wget/gerenciadores SFTP. Trate-o como "cliente
+> libssh2 conhecido", não como identidade do Medusa (ver falsos positivos).
+
+Para adicionar um build novo:
 
 ```bash
 # descobre o HASSH real do seu cliente:
@@ -149,9 +163,9 @@ sudo cp ssh-hassh-hydra.dat /etc/suricata/rules/
 - **`$HOME_NET`** inclui `192.168.56.0/24`.
 - **Onde capturar:** o sensor precisa ver o TCP **antes** da criptografia
   (SPAN/TAP, segmento virtual em promíscuo ou interface do host). Se o SSH
-  do alvo só é exposto pela tailnet, capture na interface do túnel
-  (`tailscale0`) de quem termina o túnel: na `eth0` física só passaria o
-  UDP/WireGuard externo, e o parser SSH não veria nada.
+  passa por um túnel, capture na interface do túnel, do lado que o termina:
+  na interface física só passaria o tráfego externo do túnel, e o parser SSH
+  não veria nada.
 - **IDS:** Suricata 7.x no atacante (eth0 promíscua) ou, melhor, em sensor
   dedicado com mirror do segmento.
 
@@ -182,13 +196,18 @@ Roda `suricata -T` e os pcaps de `tests/fixtures/` offline
 (`suricata -r`), asseverando SIDs presentes/ausentes. Os pcaps são
 capturas reais em loopback (sshd temporário na porta 2222, gerados por
 `tests/generate-pcaps.sh` — requer `sshd`, `hydra`, `medusa`, `tcpdump`,
-`sudo`; **não** roda em CI):
+`python3` (paramiko), `curl`, `sudo`; **não** roda em CI):
 
 | Fixture | Cliente (banner / HASSH) | SIDs esperados |
 |---------|--------------------------|----------------|
 | `ssh-legit.pcap` | OpenSSH_10.6, 3 sessões | nenhum |
 | `ssh-hydra.pcap` | `libssh_0.12.2` / `015322ee…`, ~52 sessões em 8s | 1000001, 1000002, 1000004 |
 | `ssh-medusa.pcap` | `MEDUSA_1.0` / `57e4cc8e…`, 15 sessões | 1000001, 1000003, 1000005 |
+| `ssh-limit9.pcap` | OpenSSH, 9 sessões | nenhum (limiar não atingido) |
+| `ssh-limit10.pcap` | OpenSSH, 10 sessões | 1000001 (exatamente no limiar) |
+| `ssh-openssh-burst.pcap` | OpenSSH, 12 sessões | 1000001 (documentado: rajada legítima) |
+| `ssh-curl-libssh2.pcap` | `libssh2_1.11.1` (curl), 6 sessões | 1000005 (ver falsos positivos; **não** 1000002) |
+| `ssh-paramiko.pcap` | `paramiko_5.1.0`, 5 sessões | nenhum (cliente legítimo não-OpenSSH) |
 
 Exemplo real de alerta (campos resumidos do `eve.json`, pcap do Medusa):
 
@@ -203,8 +222,9 @@ Exemplo real de alerta (campos resumidos do `eve.json`, pcap do Medusa):
 | SID | Falso positivo típico | Ajuste |
 |-----|------------------------|--------|
 | 1000001 | NAT/proxy compartilhado, bastion, automação que abre muitas sessões legítimas (config management, health-check) | Subir `count`, restringir a origem (`$EXTERNAL_NET`), ou correlacionar com o log do host antes de bloquear |
-| 1000002 | Clientes legítimos sobre libssh (SFTP/file managers) abrindo >5 sessões/min | É o elo mais fraco: desabilitar se o ambiente usa libssh legitimamente; o HASSH (1000004) é mais específico |
-| 1000003/1000005 | Praticamente nulo (Medusa é ferramenta de pentest) — só testes autorizados | Manter; investigar qualquer disparo |
+| 1000002 | Clientes legítimos sobre libssh (SFTP/file managers) abrindo >5 sessões/min | É o elo mais fraco: desabilitar se o ambiente usa libssh legitimamente; o HASSH (1000004) é mais específico. `libssh2_*` (curl, SFTP) não casa mais |
+| 1000003 | Praticamente nulo (Medusa é ferramenta de pentest) — só testes autorizados | Manter; investigar qualquer disparo |
+| 1000005 | **Real**: o HASSH do dataset é o do libssh2 padrão — curl/wget/gerenciadores SFTP legítimos com ≥5 sessões/min disparam | Tratar como "cliente libssh2", não como Medusa: ajustar o dataset ao baseline ou limitar a `$EXTERNAL_NET` |
 | 1000004 | Outro cliente com o mesmo build de libssh+config gerando >5 sessões/min | Ajustar o dataset `ssh-hassh-*.dat` ao baseline do ambiente |
 
 ## Detecção complementar no host (log do sshd)
@@ -242,7 +262,9 @@ automação legítima.
 ```
 ssh-bruteforce.rules          # regras v2 (uma por linha, MITRE T1110)
 ssh-hassh-hydra.dat           # dataset de HASSH (base64) do Hydra/libssh
-ssh-hassh-medusa.dat          # dataset de HASSH (base64) do Medusa
+ssh-hassh-medusa.dat          # dataset de HASSH (base64) do libssh2/Medusa
+tools/group-by-hassh.sh        # agrupa eve.json por HASSH entre origens (ataque distribuído)
+host-detection/               # jail do fail2ban + regra Sigma (lado host)
 tests/run-tests.sh            # suricata -T + asserções sobre os pcaps
 tests/generate-pcaps.sh       # regenera os fixtures (loopback, local)
 tests/fixtures/*.pcap         # OpenSSH legítimo, Hydra, Medusa

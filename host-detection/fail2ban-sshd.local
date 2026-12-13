@@ -1,0 +1,12 @@
+# /etc/fail2ban/jail.d/sshd.local
+# Jail sshd para Arch (sem /var/log/auth.log: backend systemd/journal).
+# Completa a detecao de rede: o Suricata ve as sessoes; o fail2ban ve as
+# falhas de autenticacao no host e bloqueia a origem.
+[sshd]
+enabled  = true
+port     = ssh
+filter   = sshd
+backend  = systemd
+maxretry = 5
+findtime = 60
+bantime  = 1h

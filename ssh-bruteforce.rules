@@ -24,7 +24,9 @@
 # 1000001 - volume de sessoes SSHv2 novas da mesma origem (qualquer cliente)
 alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent new SSH sessions from a single source"; flow:established,to_server; ssh.proto; content:"2.0"; threshold: type both, track by_src, count 10, seconds 60; classtype:attempted-admin; priority:2; sid:1000001; rev:4; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
 # 1000002 - cliente libssh (biblioteca usada pelo Hydra e por bots/scanners)
-alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions from libssh client"; flow:established,to_server; ssh.software; content:"libssh"; nocase; threshold: type both, track by_src, count 5, seconds 60; classtype:attempted-admin; priority:2; sid:1000002; rev:4; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
+#           content "libssh_" (com underscore) para NAO casar libssh2_* (curl,
+#           gerenciadores de arquivo SFTP etc. usam libssh2).
+alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions from libssh client"; flow:established,to_server; ssh.software; content:"libssh_"; nocase; threshold: type both, track by_src, count 5, seconds 60; classtype:attempted-admin; priority:2; sid:1000002; rev:5; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
 # 1000003 - cliente Medusa (software_version "MEDUSA_1.0" observado em lab)
 alert ssh any any -> $HOME_NET any (msg:"SSH_BRUTEFORCE Frequent SSH sessions from MEDUSA client"; flow:established,to_server; ssh.software; content:"MEDUSA"; nocase; threshold: type both, track by_src, count 5, seconds 60; classtype:attempted-admin; priority:1; sid:1000003; rev:4; metadata:mitre_technique_id T1110, mitre_tactic_id TA0006;)
 # 1000004 - HASSH do Hydra/libssh em dataset (ssh-hassh-hydra.dat, base64).

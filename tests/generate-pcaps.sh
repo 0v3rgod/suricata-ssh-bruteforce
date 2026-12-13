@@ -2,7 +2,8 @@
 # Regenera os pcaps de teste em tests/fixtures/ capturando tráfego SSH real
 # em loopback (127.0.0.1:2222) contra um sshd temporário.
 #
-# Requisitos (NÃO roda em CI): sshd, ssh, hydra, medusa, tcpdump, python3, sudo.
+# Requisitos (NÃO roda em CI): sshd, ssh, hydra, medusa, tcpdump, python3
+# (paramiko), curl, sudo.
 # Segurança: escuta só em 127.0.0.1, chaves temporárias em diretório mktemp,
 # nenhum usuário do sistema é criado/alterado. Senhas tentadas são fictícias.
 set -euo pipefail
@@ -102,13 +103,56 @@ start_capture ssh-medusa.pcap 15
 timeout 60 medusa -h 127.0.0.1 -n 2222 -u testuser -P pass.txt -M ssh > medusa.log 2>&1 || true
 stop_capture
 
+ssh_try() {
+  ssh -p 2222 -o BatchMode=yes -o ConnectTimeout=5 \
+      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      testlegit@127.0.0.1 true 2>/dev/null || true
+}
+
+echo '== ssh-limit9.pcap / ssh-limit10.pcap: limite exato da 1000001 (9 vs 10) =='
+for n in 9 10; do
+  start_capture "ssh-limit$n.pcap" 14
+  for _ in $(seq "$n"); do ssh_try; done
+  sleep 2
+  stop_capture
+done
+
+echo '== ssh-openssh-burst.pcap: rajada de 12 sessoes OpenSSH legitmas =='
+start_capture ssh-openssh-burst.pcap 14
+for _ in $(seq 12); do ssh_try; done
+stop_capture
+
+echo '== ssh-curl-libssh2.pcap: curl sftp (libssh2) x6 =='
+start_capture ssh-curl-libssh2.pcap 12
+for _ in $(seq 6); do
+  curl -s -m 4 --user testuser:wrong sftp://127.0.0.1:2222/ >/dev/null 2>&1 || true
+done
+stop_capture
+
+echo '== ssh-paramiko.pcap: 5 sessoes paramiko (cliente legitimo nao-OpenSSH) =='
+start_capture ssh-paramiko.pcap 14
+python3 - <<'PY' || true
+import paramiko
+for _ in range(5):
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        c.connect('127.0.0.1', 2222, username='testuser', password='wrong',
+                  timeout=5, allow_agent=False, look_for_keys=False)
+    except Exception:
+        pass
+    finally:
+        c.close()
+PY
+stop_capture
+
 sudo pkill -f "$LAB/sshd_config" || true
 trap - EXIT
 rm -rf "$LAB"
 
 echo '== resultado =='
-for f in ssh-legit.pcap ssh-hydra.pcap ssh-medusa.pcap; do
-  printf '%s: %s packets, banners: ' "$f" "$(tcpdump -nr "$OUT/$f" 2>/dev/null | wc -l)"
+for f in ssh-legit ssh-hydra ssh-medusa ssh-limit9 ssh-limit10 ssh-openssh-burst ssh-curl-libssh2 ssh-paramiko; do
+  printf '%s: %s packets, banners: ' "$f" "$(tcpdump -nr "$OUT/$f.pcap" 2>/dev/null | wc -l)"
   tcpdump -nr "$OUT/$f" -A 2>/dev/null | grep -a -o 'SSH-2.0-[A-Za-z0-9_.-]*' | sort | uniq -c | tr '\n' ' '
   echo
 done
