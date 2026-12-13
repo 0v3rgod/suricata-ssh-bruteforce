@@ -34,7 +34,7 @@ ruído cifrado. Portanto:
 | Regras em múltiplas linhas não carregaram no Suricata 7.0.11 (`error parsing signature ... no rule options`) | `suricata -T` com a imagem `jasonish/suricata:7.0.11` |
 | SIDs 1000002/1000003 casavam com `Failed password`/`Invalid user` no tráfego — conteúdo cifrado, impossível | Mesmas regras (1 linha/porta `any`) sobre pcap com >1.100 sessões do Hydra: **0 alertas**, apesar de >1.100 linhas `Failed password` no log do sshd |
 | SID 1000004 ("conexão sem auth") casava com qualquer banner `SSH-`: disparava até em conexão legítima | Alertas também no pcap de cliente OpenSSH legítimo |
-| README dizia "nenhuma regra usa `threshold`", mas a 1000004 usava | Contradição removida na v2 |
+| README (v1) dizia "nenhuma regra usa `threshold`", mas a 1000004 usava | Contradição removida na v2 |
 | Porta 22 fixa e lab inconsistente (alvo "só no tailnet", ataque para `192.168.56.101`, rede NAT) | Corrigido abaixo; v2 usa `alert ssh ... any` (camada de aplicação, qualquer porta — validado com pcap na porta 2222) |
 
 ## Regras incluídas (v2)
