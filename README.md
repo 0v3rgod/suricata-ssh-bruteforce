@@ -7,9 +7,9 @@ Regras custom do Suricata para detectar **volume de sessões SSH** e
 força bruta SSH — mapeadas para MITRE ATT&CK **T1110** (Brute Force).
 
 > **Validação:** sintaxe e comportamento conferidos em 2026-12-13 com
-> Suricata 7.0.11 (Docker) contra pcaps reais versionados em
+> Suricata 6.0, 7.0 e 8.0 (Docker) contra pcaps reais versionados em
 > `tests/fixtures/` — ver [Testes](#testes-reproduzíveis). O CI roda esses
-> testes a cada push/PR.
+> testes na matriz de versões a cada push/PR.
 
 ## O que estas regras detectam (e o que elas não detectam)
 
@@ -48,37 +48,89 @@ MITRE (`mitre_technique_id T1110`, `mitre_tactic_id TA0006`).
 | 1000001 | Volume de sessões SSHv2 novas da mesma origem | ≥10 sessões/60s (`ssh.proto` = 2.0) | 2 |
 | 1000002 | Cliente libssh (biblioteca do Hydra e de bots/scanners) | ≥5 sessões/60s com `ssh.software` contendo `libssh` | 2 |
 | 1000003 | Cliente Medusa | ≥5 sessões/60s com `ssh.software` contendo `MEDUSA` | 1 |
-| 1000004 | HASSH do Hydra/libssh 0.12.2 observado em lab* | ≥5 sessões/60s com esse `ssh.hassh` | 1 |
-| 1000005 | HASSH do Medusa observado em lab* | ≥5 sessões/60s com esse `ssh.hassh` | 1 |
+| 1000004 | HASSH do Hydra/libssh no dataset `ssh-hassh-hydra.dat`* | ≥5 sessões/60s com HASSH na lista | 1 |
+| 1000005 | HASSH do Medusa no dataset `ssh-hassh-medusa.dat`* | ≥5 sessões/60s com HASSH na lista | 1 |
 
 \* HASSH é um MD5 da lista ordenada de algoritmos do cliente: muda com a
-versão/configuração da biblioteca. Os valores atuais são os dos builds de
-teste (Hydra 9.7/libssh 0.12.2; Medusa 2.3 — ver fixtures). Para o seu
-build, capture o hash real do `eve.json`
-(`ssh.client.hassh.hash`) e atualize o `content:` da regra.
+versão/configuração da biblioteca. Os valores ficam em datasets
+(`ssh-hassh-*.dat`, base64, uma entrada por linha) em vez de fixos na regra:
+para cobrir outro build, capture o hash real do `eve.json`
+(`ssh.client.hassh.hash`) e adicione ao dataset — sem editar a regra. Ver
+[Datasets de HASSH](#datasets-de-hassh).
 
 ## Instalação
 
 ```bash
-sudo cp ssh-bruteforce.rules /etc/suricata/rules/
+# Regras + datasets de HASSH JUNTOS: a regra carrega o .dat relativo ao .rules
+sudo cp ssh-bruteforce.rules ssh-hassh-hydra.dat ssh-hassh-medusa.dat /etc/suricata/rules/
+sudo cp threshold.config /etc/suricata/
+```
 
-# 1) Habilite o HASSH (sem isso, os SIDs 1000004/1000005 nunca casam):
-#    em /etc/suricata/suricata.yaml:
-#      app-layer:
-#        protocols:
-#          ssh:
-#            enabled: yes
-#            hassh: yes
-#
-# 2) $HOME_NET precisa incluir a sub-rede dos servidores SSH, senão
-#    nenhuma regra dispara. Ex.:
-#      vars:
-#        address-groups:
-#          HOME_NET: "[192.168.56.0/24]"
-#
-# 3) Valide e recarregue:
-sudo suricata -T -S /etc/suricata/rules/ssh-bruteforce.rules
-sudo systemctl restart suricata   # ou: sudo suricata-update && restart
+Em `/etc/suricata/suricata.yaml`:
+
+```yaml
+app-layer:
+  protocols:
+    ssh:
+      enabled: yes
+      hassh: yes            # sem isso, 1000004/1000005 nunca casam
+
+vars:
+  address-groups:
+    HOME_NET: "[192.168.56.0/24]"   # inclua a sub-rede dos servidores SSH
+
+threshold-file: /etc/suricata/threshold.config
+```
+
+> **Atenção:** o `suricata.yaml` padrão só carrega `suricata.rules` em
+> `rule-files`. Copiar o arquivo para `/etc/suricata/rules/` e reiniciar
+> **não basta**. Escolha um caminho:
+
+**A) `suricata-update` (recomendado)** — mescla as regras locais no `suricata.rules`:
+
+```bash
+sudo suricata-update --local /etc/suricata/rules
+sudo suricata -T          # valida a configuracao REAL (sem -S)
+sudo systemctl restart suricata
+```
+
+**B) `rule-files`** — liste o arquivo no yaml:
+
+```yaml
+rule-files:
+  - suricata.rules
+  - ssh-bruteforce.rules
+```
+
+```bash
+sudo suricata -T          # de novo: sem -S, valida a configuracao real
+sudo systemctl restart suricata
+```
+
+`suricata -T -S arquivo` valida só o arquivo isolado, não a configuração que o
+sensor realmente usa.
+
+## Reduzindo o volume de alertas (threshold.config)
+
+Sem limite, o `detection_filter` alerta a cada sessão acima do limiar: um único
+ataque do Hydra gerou **135 alertas** (42 + 47 + 46). O `threshold.config`
+incluso aplica `type limit, track by_src, count 1, seconds 60` por SID: um
+alerta por origem por minuto, o ataque continua visível e o SIEM não é
+inundado. Ajuste `seconds`/`count` conforme o seu ambiente.
+
+## Datasets de HASSH
+
+Os SIDs 1000004/1000005 casam contra `ssh-hassh-hydra.dat` e
+`ssh-hassh-medusa.dat` via `dataset:isset,...,type string`. O formato é
+base64, uma entrada por linha. Para adicionar um build novo:
+
+```bash
+# descobre o HASSH real do seu cliente:
+jq -r 'select(.event_type=="ssh") | .ssh.client.hassh.hash' /var/log/suricata/eve.json | sort -u
+
+# adiciona ao dataset (base64, sem newline no valor):
+printf '%s' '<hassh-hex>' | base64 >> ssh-hassh-hydra.dat
+sudo cp ssh-hassh-hydra.dat /etc/suricata/rules/
 ```
 
 ## Lab de referência (corrigido)
@@ -114,14 +166,16 @@ sudo jq -r 'select(.event_type=="alert") | .alert.signature_id' \
   /var/log/suricata/eve.json | sort | uniq -c
 ```
 
-Esperado para Hydra: **1000001, 1000002** e, se o build de libssh do seu
-Hydra coincidir com o hash fixado, **1000004**. Confira o HASSH real do seu
-build com `jq -r 'select(.event_type=="ssh") | .ssh.client.hassh.hash'`.
+Esperado para Hydra: **1000001, 1000002** e, se o HASSH do seu build de
+libssh estiver no dataset, **1000004**. Confira o HASSH real do seu build com
+`jq -r 'select(.event_type=="ssh") | .ssh.client.hassh.hash'` e adicione-o ao
+`ssh-hassh-hydra.dat` se necessário.
 
 ## Testes reproduzíveis
 
 ```bash
 bash tests/run-tests.sh   # requer docker + jq; usa jasonish/suricata:7.0.11
+SURICATA_IMAGE=jasonish/suricata:8.0 bash tests/run-tests.sh   # outra versao
 ```
 
 Roda `suricata -T` e os pcaps de `tests/fixtures/` offline
@@ -151,7 +205,7 @@ Exemplo real de alerta (campos resumidos do `eve.json`, pcap do Medusa):
 | 1000001 | NAT/proxy compartilhado, bastion, automação que abre muitas sessões legítimas (config management, health-check) | Subir `count`, restringir a origem (`$EXTERNAL_NET`), ou correlacionar com o log do host antes de bloquear |
 | 1000002 | Clientes legítimos sobre libssh (SFTP/file managers) abrindo >5 sessões/min | É o elo mais fraco: desabilitar se o ambiente usa libssh legitimamente; o HASSH (1000004) é mais específico |
 | 1000003/1000005 | Praticamente nulo (Medusa é ferramenta de pentest) — só testes autorizados | Manter; investigar qualquer disparo |
-| 1000004 | Outro cliente com o mesmo build de libssh+config gerando >5 sessões/min | Atualizar/remover o hash conforme o baseline do ambiente |
+| 1000004 | Outro cliente com o mesmo build de libssh+config gerando >5 sessões/min | Ajustar o dataset `ssh-hassh-*.dat` ao baseline do ambiente |
 
 ## Detecção complementar no host (log do sshd)
 
@@ -187,10 +241,13 @@ automação legítima.
 
 ```
 ssh-bruteforce.rules          # regras v2 (uma por linha, MITRE T1110)
+ssh-hassh-hydra.dat           # dataset de HASSH (base64) do Hydra/libssh
+ssh-hassh-medusa.dat          # dataset de HASSH (base64) do Medusa
+threshold.config              # 1 alerta por origem/minuto/SID
 tests/run-tests.sh            # suricata -T + asserções sobre os pcaps
 tests/generate-pcaps.sh       # regenera os fixtures (loopback, local)
 tests/fixtures/*.pcap         # OpenSSH legítimo, Hydra, Medusa
-.github/workflows/test.yml    # CI: roda tests/run-tests.sh a cada push/PR
+.github/workflows/test.yml    # CI: matriz Suricata 6.0/7.0/8.0 a cada push/PR
 ```
 
 ## Licença
